@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>COSMIC JUNK DODGE</title>
+<style>
+  :root{
+    --bg:#04100a; --phos:#3dff77; --dim:#155f38; --gold:#ffcf3f;
+    --red:#ff4d5e; --mag:#d78bff; --cyan:#6ff2ff; --shield:#5cf2ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:radial-gradient(120% 120% at 50% 10%, #0a1f14 0%, #030a06 70%, #010402 100%);
+    color:var(--phos);
+    font-family:ui-monospace,"SFMono-Regular",Menlo,"DejaVu Sans Mono",Consolas,monospace;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    min-height:100%;padding:14px;gap:10px;overflow:hidden;
+    text-shadow:0 0 6px rgba(61,255,119,.45);
+    -webkit-tap-highlight-color:transparent;user-select:none;
+  }
+  #hud{
+    width:100%;max-width:740px;display:flex;justify-content:space-between;
+    align-items:center;font-size:14px;letter-spacing:1px;flex-wrap:wrap;gap:6px 14px;
+  }
+  #hud .cell{white-space:nowrap}
+  #hud b{color:var(--gold);font-weight:700}
+  #lives{color:var(--red);letter-spacing:2px}
+  #timers{color:var(--cyan);font-size:12px;min-height:14px}
+  #mute{
+    cursor:pointer;border:1px solid var(--dim);background:transparent;color:var(--phos);
+    font-family:inherit;font-size:12px;padding:3px 8px;border-radius:4px;
+  }
+  #stage{position:relative;width:100%;max-width:740px;aspect-ratio:41/24;}
+  canvas{
+    display:block;width:100%;height:100%;border:1px solid var(--dim);
+    border-radius:8px;background:#020805;box-shadow:0 0 30px rgba(61,255,119,.12) inset,0 0 24px rgba(0,0,0,.6);
+  }
+  /* CRT overlays */
+  #stage::after{
+    content:"";position:absolute;inset:0;pointer-events:none;border-radius:8px;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.16) 0,rgba(0,0,0,.16) 1px,transparent 2px,transparent 3px);
+    mix-blend-mode:multiply;
+  }
+  #stage::before{
+    content:"";position:absolute;inset:0;pointer-events:none;border-radius:8px;z-index:2;
+    background:radial-gradient(120% 120% at 50% 50%,transparent 60%,rgba(0,0,0,.45) 100%);
+  }
+  #toast{
+    position:absolute;top:16%;left:0;right:0;text-align:center;z-index:3;
+    font-size:clamp(14px,3.4vw,24px);font-weight:700;letter-spacing:2px;
+    pointer-events:none;opacity:0;transition:opacity .15s;color:var(--gold);
+    text-shadow:0 0 10px rgba(255,207,63,.7);
+  }
+  #overlay{
+    position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;gap:14px;
+    background:rgba(2,8,5,.72);backdrop-filter:blur(1px);border-radius:8px;padding:16px;
+    cursor:pointer;
+  }
+  #overlay.hidden{display:none}
+  #overlay pre{font-size:clamp(7px,1.7vw,12px);line-height:1.05;color:var(--phos)}
+  #overlay h2{font-size:clamp(16px,4vw,26px);letter-spacing:2px;color:var(--gold)}
+  #overlay p{font-size:clamp(11px,2.6vw,15px);color:var(--cyan);max-width:36ch;line-height:1.5}
+  #overlay .blink{animation:blink 1s steps(2,start) infinite;color:var(--phos);font-size:clamp(12px,3vw,17px)}
+  @keyframes blink{50%{opacity:.15}}
+  #ticker{
+    width:100%;max-width:740px;font-size:12px;color:var(--dim);letter-spacing:1px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;min-height:16px;
+  }
+  #pad{width:100%;max-width:740px;display:flex;gap:10px;justify-content:center;}
+  #pad button{
+    flex:1;max-width:180px;font-family:inherit;font-size:22px;color:var(--phos);
+    background:rgba(21,95,56,.18);border:1px solid var(--dim);border-radius:10px;
+    padding:14px 0;cursor:pointer;touch-action:none;text-shadow:0 0 6px rgba(61,255,119,.5);
+  }
+  #pad button:active{background:rgba(61,255,119,.22)}
+  @media(hover:hover) and (pointer:fine){#pad{display:none}}
+</style>
+</head>
+<body>
+  <div id="hud">
+    <span class="cell">SCORE <b id="score">0</b></span>
+    <span class="cell">BEST <b id="best">0</b></span>
+    <span class="cell" id="lives">♥♥♥</span>
+    <span class="cell" id="timers"></span>
+    <button id="mute" class="cell">♪ SOUND: ON</button>
+  </div>
+
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="toast"></div>
+    <div id="overlay">
+      <pre id="art"></pre>
+      <h2 id="ovTitle">COSMIC JUNK DODGE</h2>
+      <p id="ovText"></p>
+      <div class="blink" id="ovHint">▶ PRESS SPACE / TAP TO LAUNCH ◀</div>
+    </div>
+  </div>
+
+  <div id="ticker">// booting phosphor terminal //</div>
+
+  <div id="pad">
+    <button id="btnL">◀</button>
+    <button id="btnR">▶</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+// ---------- config ----------
+const COLS = 41, ROWS = 24, PR = ROWS - 3; // player row
+const CW = 18, CH = 26;                     // logical cell size
+const MOVE_SPEED = 27;                       // cols / sec
+
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const dpr = Math.max(1, Math.min(window.devicePixelRatio||1, 2));
+cv.width = COLS*CW*dpr; cv.height = ROWS*CH*dpr;
+ctx.scale(dpr,dpr);
+ctx.textAlign='center'; ctx.textBaseline='middle';
+const FONT = `bold ${CH-6}px ui-monospace, Menlo, monospace`;
+
+// ---------- dom ----------
+const el = {
+  score:document.getElementById('score'), best:document.getElementById('best'),
+  lives:document.getElementById('lives'), timers:document.getElementById('timers'),
+  toast:document.getElementById('toast'), ticker:document.getElementById('ticker'),
+  overlay:document.getElementById('overlay'), art:document.getElementById('art'),
+  ovTitle:document.getElementById('ovTitle'), ovText:document.getElementById('ovText'),
+  ovHint:document.getElementById('ovHint'), mute:document.getElementById('mute'),
+};
+
+const TITLE_ART =
+"   ___  ___  ___ __  __ ___ ___ \n"+
+"  / __|/ _ \\/ __|  \\/  |_ _/ __|\n"+
+" | (__| (_) \\__ \\ |\\/| || | (__ \n"+
+"  \\___|\\___/|___/_|  |_|___\\___|\n"+
+"     j u n k   d o d g e";
+
+// ---------- state ----------
+const rand=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[(Math.random()*a.length)|0];
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+const DEBRIS = ['#','%','&','@','x','*','w','§','¤'];
+const POWERS = ['shield','slow','magnet','mystery'];
+const PGLYPH = {shield:'U', slow:'~', magnet:'M', mystery:'?'};
+
+const FLAVOR = [
+  "warning: junk density rising",
+  "the void hums politely",
+  "recycling program: nonexistent",
+  "a space potato drifts by",
+  "gravity: mildly judgmental",
+  "coins taste like nostalgia",
+  "somewhere, a cosmic seagull screeches",
+  "do not lick the debris",
+  "morale officer reports: fine, i guess",
+  "loose bolts detected. many of them.",
+  "your ship smells faintly of toast",
+];
+
+const GAMEOVER_LINES = [
+  "you have been reunited with the junk.",
+  "the debris sends its regards.",
+  "well. that happened.",
+  "a moment of silence for your ship.",
+  "you dodged everything except that.",
+  "the void claps slowly.",
+  "recycled into stardust. how eco-friendly.",
+];
+
+let S;
+function reset(keepBest){
+  const best = keepBest && S ? S.best : 0;
+  S = {
+    mode:'title', t:0, score:0, best, lives:3, combo:0, comboT:0,
+    ents:[], stars:[], parts:[], floats:[],
+    px: COLS/2, spawnT:0, shake:0, muted:false,
+    fx:{shield:0,slow:0,magnet:0,reverse:0,gold:0,iframe:0},
+    tickerT:0,
+  };
+  for(let i=0;i<26;i++) S.stars.push({c:rand(0,COLS),y:rand(0,ROWS),v:rand(1.2,3.4),g:Math.random()<.3?'·':'.'});
+}
+reset(false);
+
+// ---------- audio ----------
+let AC=null;
+function ac(){ if(!AC){ try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} } return AC; }
+function tone(f,d,type,vol,to){
+  if(S.muted) return; const a=ac(); if(!a) return;
+  const o=a.createOscillator(); const g=a.createGain();
+  o.type=type||'square'; o.frequency.value=f;
+  if(to) o.frequency.exponentialRampToValueAtTime(Math.max(40,to), a.currentTime+d);
+  g.gain.value=vol||0.05; g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+d);
+  o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime+d);
+}
+const sCoin =()=>tone(880,0.09,'square',0.05,1320);
+const sHit  =()=>tone(160,0.28,'sawtooth',0.08,60);
+const sPow  =()=>{tone(520,0.10,'triangle',0.06,880);setTimeout(()=>tone(880,0.12,'triangle',0.06,1200),70);};
+const sOver =()=>{tone(400,0.5,'sawtooth',0.09,80);};
+
+// ---------- input ----------
+const input={left:false,right:false};
+function start(){ if(S.mode==='play') return; reset(true); S.mode='play'; el.overlay.classList.add('hidden'); }
+window.addEventListener('keydown',e=>{
+  if(e.code==='ArrowLeft'||e.key==='a'||e.key==='A'){input.left=true;e.preventDefault();}
+  if(e.code==='ArrowRight'||e.key==='d'||e.key==='D'){input.right=true;e.preventDefault();}
+  if(e.code==='Space'||e.key===' '){ if(S.mode!=='play') start(); e.preventDefault(); }
+},{passive:false});
+window.addEventListener('keyup',e=>{
+  if(e.code==='ArrowLeft'||e.key==='a'||e.key==='A')input.left=false;
+  if(e.code==='ArrowRight'||e.key==='d'||e.key==='D')input.right=false;
+});
+function bindHold(id,prop){
+  const b=document.getElementById(id);
+  const on=e=>{input[prop]=true;e.preventDefault();};
+  const off=e=>{input[prop]=false;e.preventDefault();};
+  b.addEventListener('pointerdown',on); b.addEventListener('pointerup',off);
+  b.addEventListener('pointerleave',off); b.addEventListener('pointercancel',off);
+}
+bindHold('btnL','left'); bindHold('btnR','right');
+el.overlay.addEventListener('pointerdown',e=>{start();e.preventDefault();});
+cv.addEventListener('pointerdown',e=>{
+  if(S.mode!=='play'){start();return;}
+  const r=cv.getBoundingClientRect(); const left=(e.clientX-r.left)<r.width/2;
+  input[left?'left':'right']=true;
+});
+cv.addEventListener('pointerup',()=>{input.left=false;input.right=false;});
+cv.addEventListener('pointercancel',()=>{input.left=false;input.right=false;});
+el.mute.addEventListener('click',()=>{ S.muted=!S.muted; el.mute.textContent = S.muted?'♪ SOUND: OFF':'♪ SOUND: ON'; if(!S.muted) ac(); });
+
+// ---------- helpers ----------
+function toast(txt,color){
+  el.toast.textContent=txt; el.toast.style.color=color||'var(--gold)';
+  el.toast.style.opacity='1';
+  clearTimeout(toast._t); toast._t=setTimeout(()=>el.toast.style.opacity='0',1200);
+}
+function floater(txt,col,color){ S.floats.push({txt,c:col,y:PR-0.5,life:0.9,color:color||'#fff'}); }
+function burst(col,y,color,n){
+  for(let i=0;i<(n||8);i++) S.parts.push({c:col,y,vx:rand(-9,9),vy:rand(-11,-2),g:pick(['*','.','+','·','x']),life:rand(.3,.7),color});
+}
+
+// ---------- spawn ----------
+function spawn(){
+  const gold=S.fx.gold>0;
+  const r=Math.random();
+  let type = gold ? 'coin' : (r<0.26?'coin': r<0.33?'power':'debris');
+  const col=(rand(0,COLS))|0;
+  const base=Math.min(6+S.t*0.11,15);
+  const vy=base*rand(0.85,1.15);
+  if(type==='coin')      S.ents.push({type,g:'$',c:col,y:-1,vy});
+  else if(type==='power'){ const k=pick(POWERS); S.ents.push({type,kind:k,g:PGLYPH[k],c:col,y:-1,vy:vy*0.8}); }
+  else                    S.ents.push({type,g:pick(DEBRIS),c:col,y:-1,vy});
+}
+
+// ---------- mystery ----------
+function mystery(){
+  const roll=pick(['bonus','field','reverse','gold','storm']);
+  if(roll==='bonus'){ S.score+=50; toast("BONUS BONANZA +50",'var(--gold)'); for(let i=0;i<7;i++) S.ents.push({type:'coin',g:'$',c:(rand(0,COLS))|0,y:rand(-6,-1),vy:8}); }
+  else if(roll==='field'){ S.fx.shield=Math.max(S.fx.shield,4.5); toast("FORCE FIELD!",'var(--shield)'); }
+  else if(roll==='reverse'){ S.fx.reverse=3.8; toast("REVERSITY! controls flipped",'var(--mag)'); }
+  else if(roll==='gold'){ S.fx.gold=3.2; toast("GOLD FEVER!",'var(--gold)'); }
+  else { toast("JUNK STORM (+20 hazard pay)",'var(--red)'); S.score+=20; for(let i=0;i<6;i++) S.ents.push({type:'debris',g:pick(DEBRIS),c:(rand(0,COLS))|0,y:rand(-7,-1),vy:11}); }
+}
+
+// ---------- interact ----------
+function hitPlayer(){
+  if(S.fx.iframe>0 || S.fx.shield>0) return false;
+  S.lives--; S.combo=0; S.shake=0.5; S.fx.iframe=1.3; sHit();
+  el.lives.textContent='♥'.repeat(Math.max(0,S.lives))||'—';
+  if(S.lives<=0) gameOver();
+  return true;
+}
+function collect(e){
+  if(e.type==='coin'){
+    S.combo++; S.comboT=2.2; const v=5*Math.min(S.combo,12); S.score+=v;
+    floater('+'+v, e.c, S.combo>3?'#ffe27a':'#fff'); burst(e.c,PR,'var(--gold)',6); sCoin();
+  } else if(e.type==='power'){
+    sPow();
+    if(e.kind==='shield'){ S.fx.shield=5; toast("SHIELD UP",'var(--shield)'); }
+    else if(e.kind==='slow'){ S.fx.slow=5; toast("SLOW-MO",'var(--cyan)'); }
+    else if(e.kind==='magnet'){ S.fx.magnet=6; toast("MAGNET",'var(--mag)'); }
+    else mystery();
+    burst(e.c,PR,'var(--mag)',8);
+  } else { // debris
+    if(S.fx.shield>0 || S.fx.iframe>0){ S.score+=2; burst(e.c,PR,'var(--red)',6); }
+    else hitPlayer();
+  }
+}
+
+function gameOver(){
+  S.mode='over'; sOver(); S.best=Math.max(S.best,S.score);
+  el.art.textContent='';
+  el.ovTitle.textContent='SIGNAL LOST';
+  el.ovText.innerHTML = pick(GAMEOVER_LINES)+"<br><br>final score <b style='color:var(--gold)'>"+S.score+"</b> · best <b style='color:var(--gold)'>"+S.best+"</b>";
+  el.ovHint.textContent='▶ PRESS SPACE / TAP TO RE-LAUNCH ◀';
+  el.overlay.classList.remove('hidden');
+}
+
+// ---------- update ----------
+function update(dt){
+  // starfield always
+  for(const s of S.stars){ s.y+=s.v*dt; if(s.y>ROWS){s.y=0;s.c=rand(0,COLS);} }
+
+  if(S.mode!=='play') return;
+  S.t+=dt;
+
+  // ticker
+  S.tickerT-=dt; if(S.tickerT<=0){ S.tickerT=3.6; el.ticker.textContent='// '+pick(FLAVOR)+' //'; }
+
+  // effects countdown
+  for(const k in S.fx) if(S.fx[k]>0) S.fx[k]=Math.max(0,S.fx[k]-dt);
+  if(S.comboT>0){ S.comboT-=dt; if(S.comboT<=0) S.combo=0; }
+  if(S.shake>0) S.shake=Math.max(0,S.shake-dt*2.5);
+
+  // movement
+  let dir=(input.right?1:0)-(input.left?1:0);
+  if(S.fx.reverse>0) dir=-dir;
+  S.px=clamp(S.px+dir*MOVE_SPEED*dt,0,COLS-1);
+
+  // spawn
+  S.spawnT-=dt;
+  if(S.spawnT<=0){ spawn(); const gap=Math.max(0.17,0.56-S.t*0.006)*(S.fx.gold>0?0.55:1); S.spawnT=gap*rand(0.75,1.25); }
+
+  // entities
+  const pcol=Math.round(S.px); const slow=S.fx.slow>0?0.45:1;
+  for(let i=S.ents.length-1;i>=0;i--){
+    const e=S.ents[i];
+    e.y += e.vy*slow*dt;
+    if(S.fx.magnet>0 && e.type==='coin'){ const d=S.px-e.c; e.c+=clamp(d,-1,1)*8*dt; }
+    if(Math.round(e.y)===PR && Math.round(e.c)===pcol){ collect(e); S.ents.splice(i,1); continue; }
+    if(e.y>ROWS+0.5){ S.ents.splice(i,1); }
+  }
+
+  // particles / floaters
+  for(let i=S.parts.length-1;i>=0;i--){ const p=S.parts[i]; p.c+=p.vx*dt; p.y+=p.vy*dt; p.vy+=26*dt; p.life-=dt; if(p.life<=0)S.parts.splice(i,1); }
+  for(let i=S.floats.length-1;i>=0;i--){ const f=S.floats[i]; f.y-=2.4*dt; f.life-=dt; if(f.life<=0)S.floats.splice(i,1); }
+
+  // hud
+  el.score.textContent=S.score;
+  el.best.textContent=Math.max(S.best,S.score);
+  const T=[];
+  if(S.fx.shield>0)T.push('SHIELD '+S.fx.shield.toFixed(0));
+  if(S.fx.slow>0)T.push('SLOW '+S.fx.slow.toFixed(0));
+  if(S.fx.magnet>0)T.push('MAGNET '+S.fx.magnet.toFixed(0));
+  if(S.fx.reverse>0)T.push('REVERSED '+S.fx.reverse.toFixed(0));
+  if(S.combo>2)T.push('COMBO x'+Math.min(S.combo,12));
+  el.timers.textContent=T.join('  ·  ');
+}
+
+// ---------- render ----------
+function glyph(g,col,row,color,glow){
+  ctx.fillStyle=color;
+  if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;} else ctx.shadowBlur=0;
+  ctx.fillText(g, col*CW+CW/2, row*CH+CH/2);
+}
+function render(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,COLS*CW,ROWS*CH);
+  ctx.fillStyle='#020805'; ctx.fillRect(0,0,COLS*CW,ROWS*CH);
+  ctx.font=FONT;
+
+  if(S.shake>0){ const s=S.shake*6; ctx.translate((Math.random()-.5)*s,(Math.random()-.5)*s); }
+
+  // stars
+  ctx.shadowBlur=0; ctx.fillStyle='#134a2c';
+  for(const s of S.stars) ctx.fillText(s.g, ((s.c|0))*CW+CW/2, ((s.y|0))*CH+CH/2);
+
+  if(S.mode==='play'||S.mode==='over'){
+    // entities
+    for(const e of S.ents){
+      const col = e.type==='coin' ? '#ffcf3f' : e.type==='power' ? '#d78bff' : '#ff5566';
+      glyph(e.g, e.c, e.y, col, 8);
+    }
+    // particles
+    for(const p of S.parts){ ctx.globalAlpha=clamp(p.life*1.6,0,1); glyph(p.g,p.c,p.y,p.color,6); }
+    ctx.globalAlpha=1;
+    // player
+    if(S.mode==='play'){
+      const blink = S.fx.iframe>0 && (Math.floor(S.t*14)%2===0);
+      if(!blink){
+        const pcol = S.fx.shield>0 ? '#5cf2ff' : '#6ff2ff';
+        if(S.fx.shield>0){ glyph('(', S.px-1, PR, '#5cf2ff', 10); glyph(')', S.px+1, PR, '#5cf2ff', 10); }
+        glyph('▲', S.px, PR, pcol, 12);
+      }
+    }
+    // floaters
+    for(const f of S.floats){ ctx.globalAlpha=clamp(f.life*1.4,0,1); glyph(f.txt,f.c,f.y,f.color,6); }
+    ctx.globalAlpha=1;
+  }
+}
+
+// ---------- loop ----------
+let last=performance.now();
+function frame(now){
+  let dt=(now-last)/1000; last=now; if(dt>0.05)dt=0.05;
+  update(dt); render();
+  requestAnimationFrame(frame);
+}
+
+// ---------- boot ----------
+el.art.textContent=TITLE_ART;
+el.ovText.innerHTML="dodge the junk. grab the <b style='color:var(--gold)'>$</b>. snatch power-ups.<br>survive the escalating cosmic clutter.<br><br>◀ ▶ / A D  or  the on-screen buttons to move.";
+el.best.textContent='0';
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
